@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>四级标签决策树 · 全量报障与需求体系 | 智能搜索+酷炫UI</title>
+    <!-- Tailwind CSS + Font Awesome 6 (免费图标库) + Chart.js -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        /* 自定义滚动条和玻璃态微调 */
+        .glass-scroll::-webkit-scrollbar {
+            width: 5px;
+            height: 5px;
+        }
+        .glass-scroll::-webkit-scrollbar-track {
+            background: rgba(0,0,0,0.05);
+            border-radius: 10px;
+        }
+        .glass-scroll::-webkit-scrollbar-thumb {
+            background: #2c9b6b;
+            border-radius: 10px;
+        }
+        .gradient-border {
+            background: linear-gradient(135deg, #2c9b6b, #1f7350);
+        }
+        .card-hover {
+            transition: all 0.2s cubic-bezier(0.2, 0.9, 0.4, 1.1);
+        }
+        .card-hover:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 20px 25px -12px rgba(0, 0, 0, 0.1);
+        }
+        .tag-node-active {
+            background: linear-gradient(105deg, #e0f5ea 0%, #d0f0e2 100%) !important;
+            border-left: 4px solid #2c9b6b !important;
+            box-shadow: 0 8px 20px -8px rgba(44, 155, 107, 0.3);
+        }
+        .search-match-highlight {
+            background: linear-gradient(120deg, #fde047 0%, #facc15 100%);
+            color: #1e293b;
+            font-weight: 700;
+            padding: 0 2px;
+            border-radius: 6px;
+        }
+        /* 动画闪烁效果 */
+        @keyframes gentlePulse {
+            0% { box-shadow: 0 0 0 0 rgba(44,155,107,0.4); }
+            70% { box-shadow: 0 0 0 6px rgba(44,155,107,0); }
+            100% { box-shadow: 0 0 0 0 rgba(44,155,107,0); }
+        }
+        .auto-highlight-pulse {
+            animation: gentlePulse 0.6s ease-out;
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-slate-50 to-gray-100 font-sans antialiased h-screen flex flex-col overflow-hidden">
+
+    <!-- 顶部栏 - 酷炫玻璃效果 -->
+    <div class="bg-white/80 backdrop-blur-md border-b border-white/30 shadow-lg px-6 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 sticky top-0 z-10">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl gradient-border flex items-center justify-center text-white shadow-md">
+                <i class="fas fa-tree text-xl"></i>
+            </div>
+            <div>
+                <h1 class="text-xl font-black bg-gradient-to-r from-emerald-700 to-emerald-900 bg-clip-text text-transparent">四级标签决策树</h1>
+                <span class="text-xs text-gray-500 font-medium">全量报障 · 需求体系 · 智能导航</span>
+            </div>
+        </div>
+        <div class="flex-1 max-w-md relative group">
+            <input type="text" id="searchInput" placeholder="🔍 模糊搜索任意标签 (自动跳转定位) ..." 
+                   class="w-full pl-10 pr-12 py-2.5 rounded-2xl border-0 bg-gray-100/80 backdrop-blur-sm focus:ring-2 focus:ring-emerald-400 outline-none transition-all text-sm shadow-inner">
+            <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
+            <button id="searchClearBtn" class="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-gray-300/60 hover:bg-gray-400 text-gray-600 text-xs flex items-center justify-center transition-all opacity-0 invisible">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+        <div id="searchCount" class="text-xs font-mono bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-full shadow-sm hidden"></div>
+        <!-- 只保留一个重置按钮，合并原“重置路径”和“清除选中”功能 -->
+        <button id="resetBtn" class="px-5 py-2 rounded-xl bg-gradient-to-r from-slate-700 to-slate-800 text-white text-sm font-semibold shadow-md hover:shadow-lg transition-all hover:scale-105 flex items-center gap-2">
+            <i class="fas fa-sync-alt text-xs"></i> 重置路径
+        </button>
+    </div>
+
+    <!-- 主区域：上下结构 (决策树 + 下方详情+图表) -->
+    <div class="flex-1 flex flex-col overflow-hidden p-5 gap-5">
+        <!-- 上：横向决策树 (可横向滚动) 增加毛玻璃卡片背景 -->
+        <div class="bg-white/70 backdrop-blur-sm rounded-3xl shadow-2xl p-5 overflow-x-auto overflow-y-auto glass-scroll flex-1 min-h-0 border border-white/40" style="flex: 2;">
+            <div id="treeTrack" class="flex items-start gap-4 min-w-max"></div>
+        </div>
+
+        <!-- 下：详情面板 + 图表统计 (左右拆分) -->
+        <div class="bg-white/80 backdrop-blur-sm rounded-3xl shadow-2xl p-5 flex flex-col lg:flex-row gap-6 shrink-0 glass-scroll overflow-y-auto border border-white/40" style="flex: 1.2;">
+            <!-- 左侧：标签详情 + 完整路径 -->
+            <div id="infoArea" class="flex-1 flex flex-col gap-4 min-w-0">
+                <div id="emptyPanelState" class="text-center text-gray-400 py-10 flex flex-col items-center gap-3">
+                    <i class="fas fa-compass text-5xl text-emerald-200"></i>
+                    <p class="text-sm font-medium">点击任意标签，查看详情与完整路径</p>
+                </div>
+                <div id="dynamicPanel" style="display: none;" class="flex flex-col gap-5"></div>
+            </div>
+            <!-- 右侧：Chart.js 统计 (提升科技感) -->
+            <div class="lg:w-80 w-full border-t lg:border-t-0 lg:border-l border-gray-200/60 pt-5 lg:pt-0 lg:pl-6 flex flex-col gap-3">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-sm font-black text-emerald-800 flex items-center gap-2">
+                        <i class="fas fa-chart-line text-emerald-500"></i> 标签体系概览
+                    </h3>
+                    <span class="text-[11px] text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full">动态统计</span>
+                </div>
+                <canvas id="statsChart" width="400" height="250" style="max-height: 220px; width: 100%;"></canvas>
+                <p class="text-[11px] text-gray-400 text-center"><i class="far fa-chart-bar"></i> 各层级节点分布 (0级/一级/二级/三级叶子)</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --------------------------------------------------------------
+        // 原始数据 (已移除“进液-遥控-Grip” 和 “进液-Vision” 相关行)
+        // 为了保证删除干净，在构建树的时候过滤掉二级标签为这两个名称的条目
+        // --------------------------------------------------------------
+        const rawDataText = `0级标签	一级标签	二级标签	三级标签
+事故	重大事故	电池自燃	电池自燃
+事故	重大事故	第三方损失	第三方损失
+事故	重大事故	伤人	伤人
+事故	飞行事故	飞丢	飞丢
+事故	飞行事故	空中断电	空中断电
+事故	飞行事故	空中射桨	空中射桨
+事故	飞行事故	落水	落水
+事故	飞行事故	炸机	炸机
+使用咨询	软件使用咨询	APP使用咨询	APP使用咨询
+使用咨询	软件使用咨询	Studio使用咨询	Studio使用咨询
+使用咨询	软件使用咨询	Sync使用咨询	Sync使用咨询
+使用咨询	产品使用咨询	A1操作咨询	A1其他操作咨询
+使用咨询	产品使用咨询	A1操作咨询	开关机操作咨询
+使用咨询	产品使用咨询	A1操作咨询	拼接校正操作咨询
+使用咨询	产品使用咨询	A1操作咨询	起飞降落操作咨询
+使用咨询	产品使用咨询	A1功能使用	A1功能使用咨询
+使用咨询	产品使用咨询	A1功能使用	航迹规划咨询
+使用咨询	产品使用咨询	A1功能使用	深度追踪咨询
+使用咨询	产品使用咨询	A1功能使用	智能返航咨询
+使用咨询	产品使用咨询	A1功能使用	智能运镜咨询
+使用咨询	产品使用咨询	A1功能使用	姿态模式
+使用咨询	产品使用咨询	A1功能使用	自由体感/FPV模式
+使用咨询	产品使用咨询	Grip操作咨询	Grip操作咨询
+使用咨询	产品使用咨询	Grip功能使用	Grip功能使用咨询
+使用咨询	产品使用咨询	Vision操作咨询	Vision操作咨询
+使用咨询	产品使用咨询	Vision功能使用	Vision功能使用咨询
+使用咨询	产品使用咨询	Vision功能使用	观影功能使用咨询
+使用咨询	产品使用咨询	Vision功能使用	虚拟座舱咨询
+使用咨询	产品使用咨询	Vision视力调节咨询	Vision视力调节咨询
+使用咨询	产品使用咨询	产品激活咨询	产品激活咨询
+使用咨询	产品使用咨询	电池类咨询	充电管家充电逻辑咨询-A1
+使用咨询	产品使用咨询	飞行安全咨询-A1	APP解禁流程咨询-A1
+使用咨询	产品使用咨询	飞行安全咨询-A1	APP解禁申请不通过/被驳回-A1
+使用咨询	产品使用咨询	飞行安全咨询-A1	Remote_ID功能咨询
+使用咨询	产品使用咨询	飞行安全咨询-A1	北京法规咨询
+使用咨询	产品使用咨询	飞行安全咨询-A1	飞行/携带政策法规咨询
+使用咨询	产品使用咨询	飞行安全咨询-A1	飞行注册/申报咨询-A1
+使用咨询	产品使用咨询	飞行安全咨询-A1	禁飞区查询
+使用咨询	产品使用咨询	飞行安全咨询-A1	实名登记注销咨询
+使用咨询	产品使用咨询	飞行安全咨询-A1	实名认证咨询-A1
+使用咨询	产品使用咨询	飞行安全咨询-A1	无人机广播/动态数据报送咨询
+使用咨询	产品使用咨询	教程咨询	索要说明书/教学视频
+使用咨询	产品使用咨询	配件咨询	配件咨询
+使用咨询	产品使用咨询	其他产品使用咨询	其他产品使用咨询
+问题报障	无人机报障	避障类问题-A1	APP未显示避障-A1
+问题报障	无人机报障	避障类问题-A1	前视不可用-A1
+问题报障	无人机报障	避障类问题-A1	其他避障类故障-A1
+问题报障	无人机报障	避障类问题-A1	视觉传感器标定异常-A1
+问题报障	无人机报障	避障类问题-A1	未避障-A1
+问题报障	无人机报障	避障类问题-A1	误避障-A1
+问题报障	无人机报障	避障类问题-A1	下视不可用-A1
+问题报障	无人机报障	操控/飞控类问题-A1	电机启动后上推滑块无法起飞-A1
+问题报障	无人机报障	操控/飞控类问题-A1	电机启动后自动停转-A1
+问题报障	无人机报障	操控/飞控类问题-A1	电机无法启动-A1
+问题报障	无人机报障	操控/飞控类问题-A1	电调异常-A1
+问题报障	无人机报障	操控/飞控类问题-A1	动力饱和-A1
+问题报障	无人机报障	操控/飞控类问题-A1	动力系统硬件异常-A1
+问题报障	无人机报障	操控/飞控类问题-A1	飞行航线偏航-A1
+问题报障	无人机报障	操控/飞控类问题-A1	飞机不受控-A1
+问题报障	无人机报障	操控/飞控类问题-A1	飞机悬停漂移-A1
+问题报障	无人机报障	操控/飞控类问题-A1	飞机转圆圈-A1
+问题报障	无人机报障	操控/飞控类问题-A1	桨叶启动不同步-A1
+问题报障	无人机报障	操控/飞控类问题-A1	空中断电-A1
+问题报障	无人机报障	操控/飞控类问题-A1	空中射桨-A1
+问题报障	无人机报障	操控/飞控类问题-A1	其他操控/飞控类故障-A1
+问题报障	无人机报障	操控/飞控类问题-A1	无法降落-A1
+问题报障	无人机报障	操控/飞控类问题-A1	序列号异常无法起飞-A1
+问题报障	无人机报障	操控/飞控类问题-A1	自动起飞过程中切自动降落-A1
+问题报障	无人机报障	充电管家问题-A1	充电管家充电慢-A1
+问题报障	无人机报障	充电管家问题-A1	充电管家屏幕异常-A1
+问题报障	无人机报障	充电管家问题-A1	充电管家升级问题-A1
+问题报障	无人机报障	充电管家问题-A1	充电管家外观问题-A1
+问题报障	无人机报障	充电管家问题-A1	充电管家无法充电-A1
+问题报障	无人机报障	充电管家问题-A1	发热问题-A1
+问题报障	无人机报障	充电管家问题-A1	其他充电管家问题-A1
+问题报障	无人机报障	充电管家问题-A1	无法使用充电宝功能-A1
+问题报障	无人机报障	充电管家问题-A1	无法使用集电功能-A1
+问题报障	无人机报障	电池类问题-A1	充不满电-A1
+问题报障	无人机报障	电池类问题-A1	充电慢-A1
+问题报障	无人机报障	电池类问题-A1	电池仓外观问题-A1
+问题报障	无人机报障	电池类问题-A1	电池触摸显示异常问题-A1
+问题报障	无人机报障	电池类问题-A1	电池非官方报错-A1
+问题报障	无人机报障	电池类问题-A1	电池盖外观问题-A1
+问题报障	无人机报障	电池类问题-A1	电池鼓包-A1
+问题报障	无人机报障	电池类问题-A1	电池漏液-A1
+问题报障	无人机报障	电池类问题-A1	电池卡扣外观问题-A1
+问题报障	无人机报障	电池类问题-A1	其他电池类问题-A1
+问题报障	无人机报障	电池类问题-A1	无法充电-A1
+问题报障	无人机报障	电池类问题-A1	续航类问题-A1
+问题报障	无人机报障	定位/定高类问题-A1	APP显示高度与实际高度不符-A1
+问题报障	无人机报障	定位/定高类问题-A1	GPS模式定位不准-A1
+问题报障	无人机报障	定位/定高类问题-A1	GPS搜星异常-A1
+问题报障	无人机报障	定位/定高类问题-A1	GPS未连接-A1
+问题报障	无人机报障	定位/定高类问题-A1	IMU异常-A1
+问题报障	无人机报障	定位/定高类问题-A1	TOF异常-A1
+问题报障	无人机报障	定位/定高类问题-A1	磁力计校准/标定失败-A1
+问题报障	无人机报障	定位/定高类问题-A1	飞行中掉高-A1
+问题报障	无人机报障	定位/定高类问题-A1	航向估计不准-A1
+问题报障	无人机报障	定位/定高类问题-A1	其他定位/定高故障-A1
+问题报障	无人机报障	定位/定高类问题-A1	气压计异常-A1
+问题报障	无人机报障	定位/定高类问题-A1	视觉定位不准-A1
+问题报障	无人机报障	定位/定高类问题-A1	悬停高度不稳-A1
+问题报障	无人机报障	防抖类问题-A1	单侧防抖失效/画面撕裂-A1
+问题报障	无人机报障	防抖类问题-A1	画面出现水波纹-A1
+问题报障	无人机报障	防抖类问题-A1	画面防抖效果差-A1
+问题报障	无人机报障	防抖类问题-A1	画面某一帧抽动/抖动-A1
+问题报障	无人机报障	防抖类问题-A1	画面倾斜/不水平-A1
+问题报障	无人机报障	防抖类问题-A1	画面自动旋转/飘动-A1
+问题报障	无人机报障	防抖类问题-A1	其他防抖类问题-A1
+问题报障	无人机报障	返航类故障-A1	低电未自动返航-A1
+问题报障	无人机报障	返航类故障-A1	返航类其他故障-A1
+问题报障	无人机报障	返航类故障-A1	返航误差大-A1
+问题报障	无人机报障	返航类故障-A1	失联未自动返航-A1
+问题报障	无人机报障	飞行安全报障-A1	APP解禁不生效-A1
+问题报障	无人机报障	飞行安全报障-A1	飞行数据库更新异常-A1
+问题报障	无人机报障	飞行安全报障-A1	飞行注册/申报异常-A1
+问题报障	无人机报障	飞行安全报障-A1	禁飞区误报-A1
+问题报障	无人机报障	飞行安全报障-A1	实名认证异常-A1
+问题报障	无人机报障	飞行安全报障-A1	提示未完成实名登记
+问题报障	无人机报障	固件升级类问题-A1	APP固件升级失败-A1
+问题报障	无人机报障	固件升级类问题-A1	Sync固件升级失败-A1
+问题报障	无人机报障	固件升级类问题-A1	反复提示固件升级-A1
+问题报障	无人机报障	固件升级类问题-A1	固件升级后无法开机/无法使用-A1
+问题报障	无人机报障	固件升级类问题-A1	配网失败-A1
+问题报障	无人机报障	固件升级类问题-A1	其他固件类问题-A1
+问题报障	无人机报障	镜头问题-A1	保护镜外观问题-A1
+问题报障	无人机报障	镜头问题-A1	画质清晰度-A1
+问题报障	无人机报障	镜头问题-A1	镜头划伤-A1
+问题报障	无人机报障	镜头问题-A1	镜头开裂/破裂-A1
+问题报障	无人机报障	镜头问题-A1	镜头乱转/镜头疯转-A1
+问题报障	无人机报障	镜头问题-A1	镜头内部有灰尘点/丝线/白点/脏污-A1
+问题报障	无人机报障	镜头问题-A1	镜头起雾-A1
+问题报障	无人机报障	镜头问题-A1	其他镜头问题-A1
+问题报障	无人机报障	镜头问题-A1	炫光鬼影-A1
+问题报障	无人机报障	镜头问题-A1	紫边-A1
+问题报障	无人机报障	激活问题	激活异常-5000E
+问题报障	无人机报障	激活问题	激活异常-50012
+问题报障	无人机报障	激活问题	激活异常-5001B
+问题报障	无人机报障	激活问题	激活异常-5001C
+问题报障	无人机报障	激活问题	激活异常-5001D
+问题报障	无人机报障	激活问题	激活异常-5001F
+问题报障	无人机报障	激活问题	激活异常-请检查网络
+问题报障	无人机报障	激活问题	激活异常-其他
+问题报障	无人机报障	激活问题	激活异常-有错误代码
+问题报障	无人机报障	开关机类问题-A1	其他开关机问题-A1
+问题报障	无人机报障	开关机类问题-A1	无法关机-A1
+问题报障	无人机报障	开关机类问题-A1	无法开机-A1
+问题报障	无人机报障	开关机类问题-A1	自动关机-A1
+问题报障	无人机报障	开关机类问题-A1	自动开机-A1
+问题报障	无人机报障	开关机类问题-A1	自动重启-A1
+问题报障	无人机报障	录像/拍照类问题-A1	掉帧-A1
+问题报障	无人机报障	录像/拍照类问题-A1	低电量停止录制-A1
+问题报障	无人机报障	录像/拍照类问题-A1	摩尔纹-A1
+问题报障	无人机报障	录像/拍照类问题-A1	卡速不足-A1
+问题报障	无人机报障	录像/拍照类问题-A1	其他录像/拍照类问题-A1
+问题报障	无人机报障	录像/拍照类问题-A1	视频/拍照出现上下鱼眼色差-A1
+问题报障	无人机报障	录像/拍照类问题-A1	视频/拍照画面花屏-A1
+问题报障	无人机报障	录像/拍照类问题-A1	视频/拍照画面亮度偏暗-A1
+问题报障	无人机报障	录像/拍照类问题-A1	视频/拍照画面亮度偏亮-A1
+问题报障	无人机报障	录像/拍照类问题-A1	视频/拍照画面模糊-A1
+问题报障	无人机报障	录像/拍照类问题-A1	视频/拍照画面颜色不佳/不准确-A1
+问题报障	无人机报障	录像/拍照类问题-A1	视频/拍照色差-A1
+问题报障	无人机报障	录像/拍照类问题-A1	手机/电脑上回放噪点-A1
+问题报障	无人机报障	录像/拍照类问题-A1	无法停止录制-A1
+问题报障	无人机报障	录像/拍照类问题-A1	眼镜中回放噪点-A1
+问题报障	无人机报障	录像/拍照类问题-A1	预览和拍摄过程中噪点-A1
+问题报障	无人机报障	拼接类问题-A1	安装桨保后拼接异常-A1
+问题报障	无人机报障	拼接类问题-A1	更换镜片后拼接异常-A1
+问题报障	无人机报障	拼接类问题-A1	机身不隐形-A1
+问题报障	无人机报障	拼接类问题-A1	拼缝处黑影/黑线-A1
+问题报障	无人机报障	拼接类问题-A1	拼接处亮缝/白条-A1
+问题报障	无人机报障	拼接类问题-A1	拼接错位/断层-A1
+问题报障	无人机报障	拼接类问题-A1	拼接缝画面波动-A1
+问题报障	无人机报障	拼接类问题-A1	拼接重影/模糊-A1
+问题报障	无人机报障	拼接类问题-A1	其他拼接类问题-A1
+问题报障	无人机报障	起落架故障-A1	起飞后起落架未收起-A1
+问题报障	无人机报障	起落架故障-A1	起落架无法正常打开/关闭-A1
+问题报障	无人机报障	起落架故障-A1	起落架异常（松动/卡顿/卡死）-A1
+问题报障	无人机报障	其他故障问题-A1	其他故障问题-A1
+问题报障	无人机报障	其他故障问题-A1	账号绑定/解绑问题-A1
+问题报障	无人机报障	设备间连接及交互类问题-A1	连接电脑无法识别飞行器-A1
+问题报障	无人机报障	设备间连接及交互类问题-A1	其他设备连接及交互类故障-A1
+问题报障	无人机报障	设备间连接及交互类问题-A1	无法搜索到设备WIFI名称-A1
+问题报障	无人机报障	设备间连接及交互类问题-A1	无人机与飞行眼镜未连接-A1
+问题报障	无人机报障	图传信号类问题-A1	其他图传信号类故障-A1
+问题报障	无人机报障	图传信号类问题-A1	图传黑屏-A1
+问题报障	无人机报障	图传信号类问题-A1	图传画面模糊/马赛克-A1
+问题报障	无人机报障	图传信号类问题-A1	图传花屏-A1
+问题报障	无人机报障	图传信号类问题-A1	图传距离短-A1
+问题报障	无人机报障	图传信号类问题-A1	图传卡顿-A1
+问题报障	无人机报障	图传信号类问题-A1	图传信号弱-A1
+问题报障	无人机报障	图传信号类问题-A1	图传延迟-A1
+问题报障	无人机报障	图传信号类问题-A1	图传中断-A1
+问题报障	无人机报障	图传信号类问题-A1	无图传-A1
+问题报障	无人机报障	温度控制类问题-A1	APP/飞行眼镜提示温度过高-A1
+问题报障	无人机报障	温度控制类问题-A1	电池充电温度高-A1
+问题报障	无人机报障	温度控制类问题-A1	电池装在飞行器内充电温度高-A1
+问题报障	无人机报障	温度控制类问题-A1	飞行器待机温度高-A1
+问题报障	无人机报障	温度控制类问题-A1	其他场景温度控制类问题-A1
+问题报障	无人机报障	温度控制类问题-A1	温度显示不正确-A1
+问题报障	无人机报障	温度控制类问题-A1	无人机风扇异常-A1
+问题报障	无人机报障	文件类问题-A1	其他文件问题-A1
+问题报障	无人机报障	文件类问题-A1	素材/文件丢失-A1
+问题报障	无人机报障	文件类问题-A1	文件时间显示异常-A1
+问题报障	无人机报障	文件类问题-A1	文件损坏-A1
+问题报障	无人机报障	无人机外观问题-A1	安装过紧/无法安装-A1
+问题报障	无人机报障	无人机外观问题-A1	电池仓划痕-A1
+问题报障	无人机报障	无人机外观问题-A1	放在地面不平整（展开脚架后）-A1
+问题报障	无人机报障	无人机外观问题-A1	缝隙/段差-A1
+问题报障	无人机报障	无人机外观问题-A1	桨叶破损，变形-A1
+问题报障	无人机报障	无人机外观问题-A1	机臂卡顿/卡死/不回弹-A1
+问题报障	无人机报障	无人机外观问题-A1	机身变形/松动-A1
+问题报障	无人机报障	无人机外观问题-A1	机身部件缺失-A1
+问题报障	无人机报障	无人机外观问题-A1	机身掉漆-A1
+问题报障	无人机报障	无人机外观问题-A1	机身划伤/开裂/破裂-A1
+问题报障	无人机报障	无人机外观问题-A1	机身进异物-A1
+问题报障	无人机报障	无人机外观问题-A1	机身异响-A1
+问题报障	无人机报障	无人机外观问题-A1	机身脏污/异色-A1
+问题报障	无人机报障	无人机外观问题-A1	机头云台断裂/脱出-A1
+问题报障	无人机报障	无人机外观问题-A1	开箱脏污外观不良-A1
+问题报障	无人机报障	无人机外观问题-A1	螺丝滑丝-A1
+问题报障	无人机报障	无人机外观问题-A1	内存/SD卡插拔类问题-A1
+问题报障	无人机报障	无人机外观问题-A1	碰撞伤-A1
+问题报障	无人机报障	无人机外观问题-A1	其他机身外观问题-飞行器-A1
+问题报障	无人机报障	无人机外观问题-A1	溢胶-A1
+问题报障	无人机报障	指示灯和照明灯类问题-A1	灯不亮-A1
+问题报障	无人机报障	指示灯和照明灯类问题-A1	灯色异色-A1
+问题报障	无人机报障	指示灯和照明灯类问题-A1	红灯常亮-A1
+问题报障	无人机报障	指示灯和照明灯类问题-A1	其他指示灯和照明灯类问题-A1
+问题报障	无人机报障	指示灯和照明灯类问题-A1	缺色-A1
+问题报障	无人机报障	指示灯和照明灯类问题-A1	指示灯配置错误-A1
+问题报障	体感遥控报障	电池问题-Grip	发热问题-Grip
+问题报障	体感遥控报障	电池问题-Grip	其他电池类问题-Grip
+问题报障	体感遥控报障	电池问题-Grip	无法充电-Grip
+问题报障	体感遥控报障	电池问题-Grip	续航类问题-Grip
+问题报障	体感遥控报障	遥控功能不良-Grip	IMU问题-Grip
+问题报障	体感遥控报障	遥控功能不良-Grip	按键/滑轮/滑块/扳机无响应-Grip
+问题报障	体感遥控报障	遥控功能不良-Grip	磁力计校准/标定失败-Grip
+问题报障	体感遥控报障	遥控功能不良-Grip	蜂鸣器控制失效-Grip
+问题报障	体感遥控报障	遥控功能不良-Grip	开关机类异常-Grip
+问题报障	体感遥控报障	遥控功能不良-Grip	其他遥控功能问题-Grip
+问题报障	体感遥控报障	遥控外观不良-Grip	按键/滑轮/滑块/扳机不灵敏-Grip
+问题报障	体感遥控报障	遥控外观不良-Grip	按键/滑轮/滑块/扳机松动-Grip
+问题报障	体感遥控报障	遥控外观不良-Grip	按键/滑轮/滑块/扳机脱落-Grip
+问题报障	体感遥控报障	遥控外观不良-Grip	电源指示灯不均匀-Grip
+问题报障	体感遥控报障	遥控外观不良-Grip	其他遥控外观问题-Grip
+问题报障	体感遥控报障	遥控外观不良-Grip	遥控器变形/磨损/划伤/破损-Grip
+问题报障	体感遥控报障	遥控外观不良-Grip	遥控器外观脏污/黑点-Grip
+问题报障	配件问题	配件功能异常	配件功能异常-300度视力矫正镜片
+问题报障	配件问题	配件功能异常	配件功能异常-充电器
+问题报障	配件问题	配件功能异常	配件功能异常-存储卡
+问题报障	配件问题	配件功能异常	配件功能异常-其他配件
+问题报障	配件问题	配件功能异常	配件功能异常-全景镜头可拆换镜片
+问题报障	配件问题	配件功能异常	配件功能异常-闪传伴侣
+问题报障	配件问题	配件功能异常	配件功能异常-视力矫正镜片支架
+问题报障	配件问题	配件功能异常	配件功能异常-数据线
+问题报障	配件问题	配件外观不良	配件功能异常-桨叶配件包
+问题报障	配件问题	配件外观不良	配件外观不良-充电器
+问题报障	配件问题	配件外观不良	配件外观不良-存储卡
+问题报障	配件问题	配件外观不良	配件外观不良-单肩包
+问题报障	配件问题	配件外观不良	配件外观不良-可拆换镜片
+问题报障	配件问题	配件外观不良	配件外观不良-其他配件
+问题报障	配件问题	配件外观不良	配件外观不良-闪传伴侣
+问题报障	配件问题	配件外观不良	配件外观不良-视力矫正镜片
+问题报障	配件问题	配件外观不良	配件外观不良-收纳包
+问题报障	配件问题	配件外观不良	配件外观不良-数据线
+问题报障	飞行眼镜报障	电池问题-Vision	LED灯问题-Vision
+问题报障	飞行眼镜报障	电池问题-Vision	电池非官方报错-Vision
+问题报障	飞行眼镜报障	电池问题-Vision	电池鼓包-Vision
+问题报障	飞行眼镜报障	电池问题-Vision	电池通信异常-Vision
+问题报障	飞行眼镜报障	电池问题-Vision	发热问题-Vision
+问题报障	飞行眼镜报障	电池问题-Vision	其他电池类问题-Vision
+问题报障	飞行眼镜报障	电池问题-Vision	无法充电-Vision
+问题报障	飞行眼镜报障	电池问题-Vision	续航类问题-Vision
+问题报障	飞行眼镜报障	开关机类问题-Vision	其他开关机问题-Vision
+问题报障	飞行眼镜报障	开关机类问题-Vision	死机-Vision
+问题报障	飞行眼镜报障	开关机类问题-Vision	无法关机-Vision
+问题报障	飞行眼镜报障	开关机类问题-Vision	无法开机-Vision
+问题报障	飞行眼镜报障	开关机类问题-Vision	自动关机-Vision
+问题报障	飞行眼镜报障	开关机类问题-Vision	自动开机-Vision
+问题报障	飞行眼镜报障	开关机类问题-Vision	自动重启-Vision
+问题报障	飞行眼镜报障	设备间连接及交互类问题-Vision	连接电脑无法识别飞行眼镜-Vision
+问题报障	飞行眼镜报障	设备间连接及交互类问题-Vision	其他设备连接及交互类故障-Vision
+问题报障	飞行眼镜报障	设备间连接及交互类问题-Vision	无法建立WIFI连接-Vision
+问题报障	飞行眼镜报障	设备间连接及交互类问题-Vision	无法搜索到设备WIFI名称-Vision
+问题报障	飞行眼镜报障	设备间连接及交互类问题-Vision	无法搜索到设备蓝牙名称-Vision
+问题报障	飞行眼镜报障	温度控制类问题-Vision	风扇不转-Vision
+问题报障	飞行眼镜报障	温度控制类问题-Vision	风扇异音-Vision
+问题报障	飞行眼镜报障	温度控制类问题-Vision	眼镜电池外壳温度过高-Vision
+问题报障	飞行眼镜报障	温度控制类问题-Vision	眼镜电池温度过高-Vision
+问题报障	飞行眼镜报障	温度控制类问题-Vision	眼镜使用过程中烫手（出风口/前屏）-Vision
+问题报障	飞行眼镜报障	温度控制类问题-Vision	眼镜系统温度过高-Vision
+问题报障	飞行眼镜报障	眼镜APP问题-Vision	APP反复重启-Vision
+问题报障	飞行眼镜报障	眼镜APP问题-Vision	APP交互（UX）异常-Vision
+问题报障	飞行眼镜报障	眼镜APP问题-Vision	APP界面（UI）异常-Vision
+问题报障	飞行眼镜报障	眼镜APP问题-Vision	界面卡死-Vision
+问题报障	飞行眼镜报障	眼镜APP问题-Vision	机内预览异常（副屏/外屏）-Vision
+问题报障	飞行眼镜报障	眼镜APP问题-Vision	机内预览异常（内屏）-Vision
+问题报障	飞行眼镜报障	眼镜APP问题-Vision	其他眼镜APP问题-Vision
+问题报障	飞行眼镜报障	眼镜APP问题-Vision	视频播放无声/声音小/音画不同步-Vision
+问题报障	飞行眼镜报障	眼镜APP问题-Vision	视频或图片素材丢失/损坏-Vision
+问题报障	飞行眼镜报障	眼镜APP问题-Vision	预览画面效果不佳（有边框/边缘不清晰）-Vision
+问题报障	飞行眼镜报障	眼镜屏幕问题-Vision	其他屏幕问题-Vision
+问题报障	飞行眼镜报障	眼镜屏幕问题-Vision	屈光度调节后看不清-Vision
+问题报障	飞行眼镜报障	眼镜屏幕问题-Vision	旋钮卡住（拧不动/左右推不动）-Vision
+问题报障	飞行眼镜报障	眼镜屏幕问题-Vision	眼镜异响-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	SD卡槽拔插类问题-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	按键不灵敏/松动-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	绑带类问题-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	电池挂绳/连接线类问题-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	结构件外观磨损/划伤/破损-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	镭雕/丝印等外观不良-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	面罩/增高垫类问题-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	其他外观问题-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	外屏坏点（亮点/暗点）-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	外屏划伤-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	外屏破裂/破碎-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	外置天线打开/关闭手感差-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	外置天线划伤/磕伤/碰伤-Vision
+问题报障	飞行眼镜报障	眼镜外观不良-Vision	眼镜/电池连接接口松动-Vision
+问题报障	飞行眼镜报障	硬件问题-Vision	IMU问题-Vision
+问题报障	飞行眼镜报障	硬件问题-Vision	LED灯环问题-Vision
+问题报障	飞行眼镜报障	硬件问题-Vision	按键无响应-Vision
+问题报障	飞行眼镜报障	硬件问题-Vision	磁力计校准/标定失败-Vision
+问题报障	飞行眼镜报障	硬件问题-Vision	副屏黑屏/闪屏/花屏-Vision
+问题报障	飞行眼镜报障	硬件问题-Vision	机身存储/SD卡异常-Vision
+问题报障	飞行眼镜报障	硬件问题-Vision	其他硬件问题-Vision
+问题报障	飞行眼镜报障	硬件问题-Vision	眼镜相机标定失败-Vision
+问题报障	飞行眼镜报障	硬件问题-Vision	右MIC功能问题-Vision
+问题报障	飞行眼镜报障	硬件问题-Vision	右扬声器功能问题-Vision
+问题报障	飞行眼镜报障	硬件问题-Vision	左MIC功能问题-Vision
+问题报障	飞行眼镜报障	硬件问题-Vision	左扬声器功能问题-Vision
+问题报障	包装问题	包装不良	彩盒印刷错误
+问题报障	包装问题	包装不良	彩盒脏污/破损/变形
+问题报障	包装问题	包装不良	外箱脏污/破损/变形
+问题报障	Sync报障	Sync问题-Sync	登陆异常-Sync
+问题报障	Sync报障	Sync问题-Sync	日志上传异常-Sync
+问题报障	Sync报障	Sync问题-Sync	软件无法安装/安装失败-Sync
+问题报障	Studio报障	安装异常-Studio	其他安装问题-Studio
+问题报障	Studio报障	安装异常-Studio	软件无法安装/安装失败-Studio
+问题报障	Studio报障	编辑效果异常-Studio	打开方向锁定后不生效（未导出）-Studio
+问题报障	Studio报障	编辑效果异常-Studio	分段调速功能异常-Studio
+问题报障	Studio报障	编辑效果异常-Studio	桨叶保护罩拼接异常-Studio
+问题报障	Studio报障	编辑效果异常-Studio	开启防抖后不生效（未导出）-Studio
+问题报障	Studio报障	编辑效果异常-Studio	开启防抖后效果不好-Studio
+问题报障	Studio报障	编辑效果异常-Studio	开启拼接/拼接优化/拼接矫正不生效（未导出）-Studio
+问题报障	Studio报障	编辑效果异常-Studio	开启拼接优化/拼接矫正后效果不好-Studio
+问题报障	Studio报障	编辑效果异常-Studio	其他编辑效果不好-Studio
+问题报障	Studio报障	编辑效果异常-Studio	其他场景-Studio
+问题报障	Studio报障	编辑效果异常-Studio	深度追踪功能异常-Studio
+问题报障	Studio报障	编辑效果异常-Studio	添加关键帧异常-Studio
+问题报障	Studio报障	编辑效果异常-Studio	图像处理/智能降噪不生效（未导出）-Studio
+问题报障	Studio报障	编辑效果异常-Studio	图像处理/智能降噪效果不好-Studio
+问题报障	Studio报障	编辑效果异常-Studio	新增/复制/删除工程文件失效-Studio
+问题报障	Studio报障	编辑效果异常-Studio	仪表盘数据不准确/其他异常-Studio
+问题报障	Studio报障	导出异常-Studio	导出后方向锁定不生效-Studio
+问题报障	Studio报障	导出异常-Studio	导出后视频防抖不生效-Studio
+问题报障	Studio报障	导出异常-Studio	导出后视频没有声音或声音异常-Studio
+问题报障	Studio报障	导出异常-Studio	导出慢-Studio
+问题报障	Studio报障	导出异常-Studio	导出失败/导出报错-Studio
+问题报障	Studio报障	导出异常-Studio	导出视频后声画不同步-Studio
+问题报障	Studio报障	导出异常-Studio	导出图像异常-Studio
+问题报障	Studio报障	导出异常-Studio	导出无logo或logo图案异常-Studio
+问题报障	Studio报障	导出异常-Studio	其他导出问题-Studio
+问题报障	Studio报障	导入异常-Studio	导入时报错-Studio
+问题报障	Studio报障	导入异常-Studio	导入时卡在加载数据-Studio
+问题报障	Studio报障	导入异常-Studio	导入时无反应-Studio
+问题报障	Studio报障	导入异常-Studio	其他导入异常-Studio
+问题报障	Studio报障	界面（UI）异常-Studio	翻译错误-Studio
+问题报障	Studio报障	界面（UI）异常-Studio	其他界面（UI）异常-Studio
+问题报障	Studio报障	界面（UI）异常-Studio	图标/文字重叠-Studio
+问题报障	Studio报障	界面（UI）异常-Studio	无法点击某个图标-Studio
+问题报障	Studio报障	卡顿问题-Studio	编辑素材时卡顿-Studio
+问题报障	Studio报障	卡顿问题-Studio	播放素材时卡顿-Studio
+问题报障	Studio报障	卡顿问题-Studio	其他场景下出现卡顿-Studio
+问题报障	Studio报障	其他故障问题-Studio	Studio无法启动-Studio
+问题报障	Studio报障	其他故障问题-Studio	导出的素材上传GSV报错/其他异常-Studio
+问题报障	Studio报障	其他故障问题-Studio	其他故障问题-Studio
+问题报障	Studio报障	其他故障问题-Studio	使用过程中黑屏-Studio
+问题报障	Studio报障	其他故障问题-Studio	使用过程中卡死或无反应-Studio
+问题报障	Studio报障	闪退-Studio	编辑时闪退-Studio
+问题报障	Studio报障	闪退-Studio	播放素材时闪退-Studio
+问题报障	Studio报障	闪退-Studio	导出时闪退-Studio
+问题报障	Studio报障	闪退-Studio	导入时闪退-Studio
+问题报障	Studio报障	闪退-Studio	打开时闪退-Studio
+问题报障	Studio报障	升级异常-Studio	其他升级异常-Studio
+问题报障	Studio报障	升级异常-Studio	升级完成后仍是旧版本-Studio
+问题报障	Studio报障	升级异常-Studio	失败/卡住/报错-Studio
+问题报障	Studio报障	下载咨询-Studio	软件下载咨询-Studio
+问题报障	Studio报障	预览&播放异常-Studio	播放素材时播放器为黑屏-Studio
+问题报障	Studio报障	预览&播放异常-Studio	播放素材时画面出现花屏-Studio
+问题报障	Studio报障	预览&播放异常-Studio	打开某个项目显示素材丢失-Studio
+问题报障	Studio报障	预览&播放异常-Studio	画面异常-Studio
+问题报障	Studio报障	预览&播放异常-Studio	其他预览&播放异常-Studio
+问题报障	Studio报障	预览&播放异常-Studio	声画不同步-Studio
+问题报障	Studio报障	预览&播放异常-Studio	视频杂音-Studio
+问题报障	Studio报障	预览&播放异常-Studio	预览视角切换异常-Studio
+问题报障	APP报障	APP问题-APP	AI成片功能异常（旧的AI取景&一键成片）-APP
+问题报障	APP报障	APP问题-APP	APP导出/分享/上传异常-APP
+问题报障	APP报障	APP问题-APP	APP高级编辑功能异常-APP
+问题报障	APP报障	APP问题-APP	APP兼容性问题-APP
+问题报障	APP报障	APP问题-APP	APP界面（UI）异常-APP
+问题报障	APP报障	APP问题-APP	APP快速取景功能异常-APP
+问题报障	APP报障	APP问题-APP	APP内购问题 套餐订阅/升级/退订-APP
+问题报障	APP报障	APP问题-APP	APP卡顿-APP
+问题报障	APP报障	APP问题-APP	APP日志上传异常-APP
+问题报障	APP报障	APP问题-APP	APP闪退-APP
+问题报障	APP报障	APP问题-APP	APP设置页异常-APP
+问题报障	APP报障	APP问题-APP	APP首页/社区/教程页异常-APP
+问题报障	APP报障	APP问题-APP	APP文件管理异常-APP
+问题报障	APP报障	APP问题-APP	APP下载咨询-APP
+问题报障	APP报障	APP问题-APP	给飞行眼镜分享网络异常-APP
+问题报障	APP报障	APP问题-APP	其他APP问题-APP
+问题报障	APP报障	APP问题-APP	设备连接 app异常-APP
+问题报障	APP报障	APP问题-APP	素材播放异常-APP
+问题报障	APP报障	APP问题-APP	素材传输异常-APP
+问题报障	APP报障	APP问题-APP	无法注册账号/APP无法登录
+问题报障	APP报障	APP问题-APP	主题模板功能异常-APP
+信息咨询	产品信息咨询	兼容性咨询（包含配件的兼容咨询）	SD卡兼容性咨询
+信息咨询	产品信息咨询	兼容性咨询（包含配件的兼容咨询）	电脑兼容性咨询
+信息咨询	产品信息咨询	兼容性咨询（包含配件的兼容咨询）	其他配件兼容性咨询
+信息咨询	产品信息咨询	兼容性咨询（包含配件的兼容咨询）	手机兼容咨询
+信息咨询	产品信息咨询	技术参数咨询	FOV咨询
+信息咨询	产品信息咨询	技术参数咨询	避障相关咨询
+信息咨询	产品信息咨询	技术参数咨询	产品对比咨询
+信息咨询	产品信息咨询	技术参数咨询	传感器相关咨询
+信息咨询	产品信息咨询	技术参数咨询	传输速度咨询（有线/无线）
+信息咨询	产品信息咨询	技术参数咨询	电池/充电/续航相关咨询
+信息咨询	产品信息咨询	技术参数咨询	防抖功能参数咨询
+信息咨询	产品信息咨询	技术参数咨询	飞行模式咨询
+信息咨询	产品信息咨询	技术参数咨询	飞行眼镜相关咨询
+信息咨询	产品信息咨询	技术参数咨询	拍摄参数咨询（8K，5.7k+）
+信息咨询	产品信息咨询	技术参数咨询	拍摄素材占用内存咨询
+信息咨询	产品信息咨询	技术参数咨询	其他参数咨询
+信息咨询	产品信息咨询	技术参数咨询	视频分辨率咨询
+信息咨询	产品信息咨询	技术参数咨询	图传相关咨询
+信息咨询	产品信息咨询	技术参数咨询	无人机参数咨询
+信息咨询	产品信息咨询	技术参数咨询	相机参数咨询
+信息咨询	产品信息咨询	技术参数咨询	序列号咨询
+信息咨询	产品信息咨询	技术参数咨询	指示灯/提示音咨询
+信息咨询	产品信息咨询	其他产品信息咨询	其他产品信息咨询
+需求建议	软件需求反馈	APP功能改进建议	APP功能改进建议
+需求建议	软件需求反馈	Studio功能改进建议	Studio功能改进建议
+需求建议	软件需求反馈	Sync功能改进建议	Sync功能改进建议
+需求建议	产品需求反馈	A1功能不达预期	A1功能不达预期
+需求建议	产品需求反馈	A1功能需求	飞行模拟/虚拟飞行功能需求
+需求建议	产品需求反馈	A1功能需求	无人机SDK二次开发需求
+需求建议	产品需求反馈	Grip功能不达预期	Grip功能不达预期
+需求建议	产品需求反馈	UI 改进建议	UI 改进建议
+需求建议	产品需求反馈	UI 改进建议	英制单位需求
+需求建议	产品需求反馈	Vision功能不达预期	Vision功能不达预期
+需求建议	产品需求反馈	Vision功能不达预期	Vision佩戴不舒适
+需求建议	产品需求反馈	Vision功能不达预期	Vision眩晕/眼睛疲劳干涩
+需求建议	产品需求反馈	Vision功能需求	眼镜观影功能需求
+需求建议	产品需求反馈	Vision功能需求	眼镜相册功能需求
+需求建议	产品需求反馈	Vision功能需求	一机多眼镜使用需求
+需求建议	产品需求反馈	Vision功能需求	直播/共享/投屏功能需求
+需求建议	产品需求反馈	包装改进建议	包装改进建议
+需求建议	产品需求反馈	产品改进建议	产品改进建议
+需求建议	产品需求反馈	产品改进建议	催促产品固件/APP更新
+需求建议	产品需求反馈	产品改进建议	禁飞区过大
+需求建议	产品需求反馈	产品改进建议	限飞解禁需求
+需求建议	产品需求反馈	教程需求	教程需求建议
+需求建议	产品需求反馈	配件需求	ND滤镜需求
+需求建议	产品需求反馈	配件需求	矫正镜片优化需求
+需求建议	产品需求反馈	配件需求	配件需求
+需求建议	产品需求反馈	配件需求	图传增强/信号增强需求
+需求建议	产品需求反馈	遥控功能需求	摇杆遥控需求
+需求建议	产品需求反馈	遥控功能需求	左手适配需求`;
+
+        // 构建树，同时过滤掉二级标签为 “进液-遥控-Grip” 和 “进液-Vision” 的所有条目
+        function buildTreeFiltered() {
+            const lines = rawDataText.split('\n');
+            const root = { id: 'root', name: '根', level: 0, children: [] };
+            const nodeMap = new Map();
+            for (let i = 1; i < lines.length; i++) {
+                const line = lines[i].trim();
+                if (!line) continue;
+                const parts = line.split('\t');
+                if (parts.length < 4) continue;
+                const [l0, l1, l2, l3] = parts.map(s => s.trim());
+                if (!l0 || !l1 || !l2 || !l3) continue;
+                // 核心：跳过要删除的二级标签
+                if (l2 === '进液-遥控-Grip' || l2 === '进液-Vision') continue;
+
+                let lv1 = nodeMap.get(`l0_${l0}`);
+                if (!lv1) {
+                    lv1 = { id: `l0_${l0.replace(/[^a-zA-Z\u4e00-\u9fa5]/g, '_')}`, name: l0, level: 1, children: [] };
+                    nodeMap.set(`l0_${l0}`, lv1);
+                    root.children.push(lv1);
+                }
+                const key2 = `${l0}|${l1}`;
+                let lv2 = nodeMap.get(key2);
+                if (!lv2) {
+                    lv2 = { id: `l1_${l0}_${l1}`.replace(/[^a-zA-Z\u4e00-\u9fa5]/g, '_'), name: l1, level: 2, children: [] };
+                    nodeMap.set(key2, lv2);
+                    lv1.children.push(lv2);
+                }
+                const key3 = `${l0}|${l1}|${l2}`;
+                let lv3 = nodeMap.get(key3);
+                if (!lv3) {
+                    lv3 = { id: `l2_${l0}_${l1}_${l2}`.replace(/[^a-zA-Z\u4e00-\u9fa5]/g, '_'), name: l2, level: 3, children: [] };
+                    nodeMap.set(key3, lv3);
+                    lv2.children.push(lv3);
+                }
+                const leafId = `l3_${l0}_${l1}_${l2}_${l3}`.replace(/[^a-zA-Z\u4e00-\u9fa5]/g, '_');
+                const leaf = { id: leafId, name: l3, level: 4, children: [] };
+                lv3.children.push(leaf);
+            }
+            return root;
+        }
+
+        const fullTree = buildTreeFiltered();
+        let currentPath = [];
+        let selectedNode = null;
+        let searchKeyword = '';
+        let highlightNodeIds = new Set();
+        let allNodesMap = new Map(); // 存储 id -> node 用于快速定位
+
+        function buildNodeMap(node) {
+            allNodesMap.set(node.id, node);
+            node.children.forEach(buildNodeMap);
+        }
+        buildNodeMap(fullTree);
+
+        // 获取节点从根出发的路径 (不含根)
+        function getNodePath(node) {
+            const path = [];
+            let cur = node;
+            while (cur && cur.id !== 'root') {
+                path.unshift(cur);
+                // 需要找到父节点，比较繁琐，利用递归查找或存储parent引用。由于我们每次搜索后可以重新计算路径：通过id查找并构建祖先链
+                // 采用遍历方式找到父节点链（效率足够）
+                const findParent = (root, target, ancestors) => {
+                    if (root === target) return ancestors;
+                    for (let child of root.children) {
+                        const res = findParent(child, target, [...ancestors, root]);
+                        if (res) return res;
+                    }
+                    return null;
+                };
+                const parents = findParent(fullTree, cur, []);
+                if (parents && parents.length) {
+                    cur = parents[parents.length - 1];
+                } else break;
+            }
+            return path.filter(n => n.level !== 0);
+        }
+
+        // 搜索自动定位：取第一个匹配节点，更新路径并滚动展示
+        function autoSelectFirstMatch() {
+            if (highlightNodeIds.size === 0) return false;
+            // 获取第一个匹配节点的id (Set 无序，取任意一个即可，通常我们希望第一个搜索到的标签)
+            const firstMatchId = Array.from(highlightNodeIds)[0];
+            const targetNode = allNodesMap.get(firstMatchId);
+            if (!targetNode) return false;
+            // 计算路径
+            const pathNodes = [];
+            const findPathToRoot = (node, arr) => {
+                if (!node) return false;
+                arr.unshift(node);
+                if (node.id === 'root') return true;
+                // 寻找父节点
+                const findParentNode = (root, childId) => {
+                    let result = null;
+                    function dfs(n) {
+                        if (n.id === childId) return true;
+                        for (let c of n.children) {
+                            if (dfs(c)) {
+                                result = n;
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+                    dfs(root);
+                    return result;
+                };
+                const parent = findParentNode(fullTree, node.id);
+                if (parent) return findPathToRoot(parent, arr);
+                return false;
+            };
+            const tempPath = [];
+            findPathToRoot(targetNode, tempPath);
+            const finalPath = tempPath.filter(n => n.level !== 0);
+            currentPath = finalPath;
+            selectedNode = targetNode;
+            renderTreeColumns();
+            updateInfoPanel(targetNode, currentPath);
+            // 添加脉冲高亮效果到对应的DOM元素（简单）
+            setTimeout(() => {
+                const activeCards = document.querySelectorAll('.tag-node-active');
+                if (activeCards.length) {
+                    activeCards[0].classList.add('auto-highlight-pulse');
+                    setTimeout(() => activeCards[0].classList.remove('auto-highlight-pulse'), 600);
+                }
+            }, 50);
+            return true;
+        }
+
+        function collectMatchingIds(node, kw, set) {
+            if (!kw) return;
+            const lowerKw = kw.toLowerCase();
+            if (node.name.toLowerCase().includes(lowerKw)) set.add(node.id);
+            node.children.forEach(c => collectMatchingIds(c, kw, set));
+        }
+
+        function updateSearch(keyword) {
+            highlightNodeIds.clear();
+            if (keyword.trim()) {
+                collectMatchingIds(fullTree, keyword.trim().toLowerCase(), highlightNodeIds);
+                autoSelectFirstMatch();  // 自动定位第一个匹配的标签
+            } else {
+                renderTreeColumns();
+            }
+            updateSearchUI();
+        }
+
+        function updateSearchUI() {
+            const countSpan = document.getElementById('searchCount');
+            const clearBtn = document.getElementById('searchClearBtn');
+            if (searchKeyword && highlightNodeIds.size) {
+                countSpan.innerText = `🎯 匹配 ${highlightNodeIds.size} 项`;
+                countSpan.classList.remove('hidden');
+                clearBtn.classList.remove('opacity-0', 'invisible');
+                clearBtn.classList.add('opacity-100', 'visible');
+            } else if (searchKeyword && highlightNodeIds.size === 0) {
+                countSpan.innerText = `❌ 无匹配`;
+                countSpan.classList.remove('hidden');
+                clearBtn.classList.remove('opacity-0', 'invisible');
+                clearBtn.classList.add('opacity-100', 'visible');
+            } else {
+                countSpan.classList.add('hidden');
+                clearBtn.classList.add('opacity-0', 'invisible');
+                clearBtn.classList.remove('opacity-100', 'visible');
+            }
+        }
+
+        function highlightName(name, nodeId) {
+            if (!searchKeyword || !highlightNodeIds.has(nodeId)) return name;
+            const regex = new RegExp(`(${searchKeyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
+            return name.replace(regex, `<span class="search-match-highlight">$1</span>`);
+        }
+
+        function renderTreeColumns() {
+            const track = document.getElementById('treeTrack');
+            if (!track) return;
+            track.innerHTML = '';
+            if (!fullTree.children.length) return;
+            const pathMap = new Map();
+            currentPath.forEach(n => pathMap.set(n.level, n));
+            let currentNodes = fullTree.children;
+            let levelIdx = 1;
+            while (currentNodes && currentNodes.length) {
+                const colDiv = document.createElement('div');
+                colDiv.className = 'bg-white/90 rounded-2xl border border-gray-200/80 shadow-lg min-w-[220px] max-w-[280px] flex-shrink-0 flex flex-col backdrop-blur-sm overflow-hidden';
+                let title = '';
+                if (levelIdx === 1) title = '🌿 L1 · 0级标签';
+                else if (levelIdx === 2) title = '📁 L2 · 一级标签';
+                else if (levelIdx === 3) title = '🔧 L3 · 二级标签';
+                else title = '🍃 L4 · 三级标签（叶子）';
+                colDiv.innerHTML = `<div class="px-4 py-2.5 bg-gradient-to-r from-gray-50 to-gray-100 border-b border-gray-200 font-bold text-emerald-800 text-xs flex items-center gap-2"><i class="fas fa-tag"></i> ${title}</div>`;
+                const cardsContainer = document.createElement('div');
+                cardsContainer.className = 'p-3 flex flex-col gap-2.5 max-h-[55vh] overflow-y-auto glass-scroll';
+                const activeLevelNode = pathMap.get(levelIdx);
+                currentNodes.forEach(node => {
+                    const card = document.createElement('div');
+                    const isActive = activeLevelNode && activeLevelNode.id === node.id;
+                    let baseClasses = 'p-3 text-sm font-medium rounded-xl cursor-pointer transition-all duration-200 border card-hover flex items-start gap-2';
+                    if (isActive) baseClasses += ' tag-node-active border-emerald-300 shadow-md';
+                    else baseClasses += ' bg-white border-gray-200 text-gray-700 hover:border-emerald-300 hover:bg-emerald-50/40';
+                    card.className = baseClasses;
+                    if (highlightNodeIds.has(node.id) && searchKeyword) card.style.background = '#fef9e3';
+                    const iconMap = {1:'fa-globe',2:'fa-folder-open',3:'fa-microchip',4:'fa-leaf'};
+                    const icon = iconMap[node.level] || 'fa-tag';
+                    card.innerHTML = `<i class="fas ${icon} text-emerald-500 mt-0.5 text-xs"></i><span class="flex-1">${highlightName(node.name, node.id)}</span>`;
+                    card.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        // 手动点击时生成路径
+                        const tempPath = [];
+                        const findFull = (root, target, arr) => {
+                            arr.push(root);
+                            if (root.id === target.id) return true;
+                            for (let ch of root.children) if (findFull(ch, target, arr)) return true;
+                            arr.pop();
+                            return false;
+                        };
+                        const dummyRoot = { id: 'root', level: 0, children: fullTree.children, name: '根' };
+                        findFull(dummyRoot, node, tempPath);
+                        const newPath = tempPath.filter(n => n.level !== 0);
+                        currentPath = newPath;
+                        selectedNode = node;
+                        renderTreeColumns();
+                        updateInfoPanel(node, currentPath);
+                    });
+                    cardsContainer.appendChild(card);
+                });
+                colDiv.appendChild(cardsContainer);
+                track.appendChild(colDiv);
+                const nextActive = pathMap.get(levelIdx);
+                if (nextActive && nextActive.children && nextActive.children.length) {
+                    const arrow = document.createElement('div');
+                    arrow.className = 'text-2xl text-emerald-300 w-8 flex justify-center items-center';
+                    arrow.innerHTML = '<i class="fas fa-chevron-right"></i>';
+                    track.appendChild(arrow);
+                    currentNodes = nextActive.children;
+                    levelIdx++;
+                } else break;
+            }
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return str.replace(/[&<>]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m]));
+        }
+
+        function updateInfoPanel(node, path) {
+            const emptyDiv = document.getElementById('emptyPanelState');
+            const dynamicDiv = document.getElementById('dynamicPanel');
+            emptyDiv.style.display = 'none';
+            dynamicDiv.style.display = 'flex';
+            const bread = `<div class="flex flex-wrap gap-2 mt-2">${path.map(p => `<span class="bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-xl text-xs font-semibold shadow-sm flex items-center gap-1"><i class="fas fa-tag text-[10px]"></i> ${escapeHtml(p.name)}</span>`).join('<i class="fas fa-arrow-right text-gray-400 text-xs"></i>')}</div>`;
+            let levelDesc = node.level === 1 ? '0级标签' : node.level === 2 ? '一级标签' : node.level === 3 ? '二级标签' : '三级标签(叶子)';
+            const extra = node.level === 4 ? '<div class="mt-4 bg-gradient-to-r from-blue-50 to-indigo-50 p-3 rounded-xl text-xs text-blue-800 flex items-center gap-2"><i class="fas fa-check-circle text-blue-500"></i> 可提交最终报障/需求标签</div>' : '<div class="mt-3 text-gray-400 text-xs flex items-center gap-1"><i class="fas fa-arrow-down"></i> 点击下级标签继续下钻</div>';
+            dynamicDiv.innerHTML = `
+                <div class="border-b border-gray-200/70 pb-4">
+                    <div class="font-black text-emerald-700 flex items-center gap-2"><i class="fas fa-map-signs"></i> 完整路径</div>
+                    ${bread}
+                </div>
+                <div class="bg-gradient-to-br from-gray-50 to-gray-100 p-5 rounded-2xl shadow-inner">
+                    <div class="font-bold text-xl text-gray-800 flex items-center gap-2"><i class="fas fa-info-circle text-emerald-500"></i>${escapeHtml(node.name)}</div>
+                    <div class="text-xs text-gray-500 mt-1 font-mono">ID: ${escapeHtml(node.id)}</div>
+                    <div class="mt-3 inline-flex bg-emerald-200 text-emerald-800 text-xs px-3 py-1 rounded-full items-center gap-1"><i class="fas fa-layer-group"></i> 层级 L${node.level} · ${levelDesc}</div>
+                    ${extra}
+                    <div class="mt-3 text-xs text-gray-500 border-t border-gray-200 pt-3"><i class="far fa-copy"></i> 子节点数量: ${node.children?.length || 0}</div>
+                </div>
+            `;
+        }
+
+        function resetAll() {
+            currentPath = [];
+            selectedNode = null;
+            searchKeyword = '';
+            document.getElementById('searchInput').value = '';
+            highlightNodeIds.clear();
+            renderTreeColumns();
+            document.getElementById('emptyPanelState').style.display = 'flex';
+            document.getElementById('dynamicPanel').style.display = 'none';
+            updateSearchUI();
+            const countSpan = document.getElementById('searchCount');
+            countSpan.classList.add('hidden');
+        }
+
+        // Chart.js 统计 (重新计算过滤后的数据)
+        function initChart() {
+            const stats = { level1: 0, level2: 0, level3: 0, level4: 0 };
+            function countLevels(node) {
+                if (node.level === 1) stats.level1++;
+                else if (node.level === 2) stats.level2++;
+                else if (node.level === 3) stats.level3++;
+                else if (node.level === 4) stats.level4++;
+                node.children.forEach(countLevels);
+            }
+            fullTree.children.forEach(countLevels);
+            const ctx = document.getElementById('statsChart').getContext('2d');
+            new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ['0级标签', '一级标签', '二级标签', '三级标签'],
+                    datasets: [{
+                        label: '节点数量',
+                        data: [stats.level1, stats.level2, stats.level3, stats.level4],
+                        backgroundColor: ['#2c9b6b', '#34d399', '#6ee7b7', '#a7f3d0'],
+                        borderRadius: 12,
+                        barPercentage: 0.65,
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: true,
+                    plugins: { legend: { display: false }, tooltip: { backgroundColor: '#1e293b' } },
+                    scales: { y: { beginAtZero: true, grid: { color: '#e2e8f0' }, ticks: { stepSize: 50, precision: 0 } } }
+                }
+            });
+        }
+
+        // 事件绑定
+        document.addEventListener('DOMContentLoaded', () => {
+            renderTreeColumns();
+            initChart();
+            const searchInput = document.getElementById('searchInput');
+            const clearBtn = document.getElementById('searchClearBtn');
+            const resetBtn = document.getElementById('resetBtn');
+
+            searchInput.addEventListener('input', (e) => {
+                searchKeyword = e.target.value.trim();
+                if (searchKeyword) {
+                    updateSearch(searchKeyword);
+                } else {
+                    highlightNodeIds.clear();
+                    renderTreeColumns();
+                    updateSearchUI();
+                }
+            });
+
+            clearBtn.addEventListener('click', () => {
+                searchInput.value = '';
+                searchKeyword = '';
+                highlightNodeIds.clear();
+                renderTreeColumns();
+                updateSearchUI();
+                document.getElementById('searchCount').classList.add('hidden');
+            });
+            resetBtn.addEventListener('click', resetAll);
+        });
+    </script>
+</body>
+</html>
